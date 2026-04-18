@@ -1,0 +1,1610 @@
+// Hostnay Bot — Full Production Prisma Schema
+// Run: npx prisma migrate dev --name init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Guild & Branding ────────────────────────────────────────────────────────
+
+model GuildSettings {
+  id                    String   @id @default(uuid())
+  guildId               String   @unique
+  hostName              String   @default("Hostnay")
+  primaryColor          String   @default("#1a237e")
+  secondaryColor        String   @default("#283593")
+  accentColor           String   @default("#42a5f5")
+  announcementColor     String   @default("#0d47a1")
+  embedColor            String   @default("#1565c0")
+  footerText            String   @default("Hostnay Hosting")
+  authorName            String   @default("Hostnay")
+  authorIconUrl         String?
+  thumbnailUrl          String?
+  serverPreset          String   @default("Hyper")
+  panelNamingStyle      String   @default("default")
+  channelNamingStyle    String   @default("default")
+  roleNamingStyle       String   @default("default")
+  commandPrefix         String   @default(",")
+  ownerId               String
+  maintenanceMode       Boolean  @default(false)
+  maintenanceMessage    String?
+  emergencyMode         Boolean  @default(false)
+  raidMode              Boolean  @default(false)
+  typoSuggestionsEnabled Boolean @default(true)
+  signatureEnabled      Boolean  @default(true)
+  signatureText         String   @default("Regards,\nHostnay")
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  featureFlags   FeatureFlag[]
+  logChannels    LogChannel[]
+  automodConfig  AutomodConfig?
+  antiNukeConfig AntiNukeConfig?
+  verifyConfig   VerificationConfig?
+  autoRoleConfig AutoRoleConfig?
+  raidConfig     RaidConfig?
+
+  @@map("guild_settings")
+}
+
+model FeatureFlag {
+  id             String        @id @default(uuid())
+  guildId        String
+  guildSettings  GuildSettings @relation(fields: [guildId], references: [guildId])
+  module         String        // e.g. "hosting", "tickets", "rewards"
+  enabled        Boolean       @default(true)
+  updatedAt      DateTime      @updatedAt
+
+  @@unique([guildId, module])
+  @@map("feature_flags")
+}
+
+model LogChannel {
+  id            String        @id @default(uuid())
+  guildId       String
+  guildSettings GuildSettings @relation(fields: [guildId], references: [guildId])
+  type          LogChannelType
+  channelId     String
+
+  @@unique([guildId, type])
+  @@map("log_channels")
+}
+
+enum LogChannelType {
+  MOD_LOGS
+  PAYMENT_LOGS
+  SERVICE_LOGS
+  TICKET_LOGS
+  BOT_LOGS
+  ANNOUNCE_LOGS
+  AUDIT_LOGS
+  SECURITY_LOGS
+  AUTOMOD_LOGS
+  GIVEAWAY_LOGS
+  VERIFICATION_LOGS
+  INVITE_LOGS
+  REWARD_LOGS
+}
+
+// ─── Users & Profiles ────────────────────────────────────────────────────────
+
+model User {
+  id             String   @id @default(uuid())
+  discordId      String   @unique
+  username       String
+  discriminator  String   @default("0")
+  avatarUrl      String?
+  joinedAt       DateTime @default(now())
+  isBlacklisted  Boolean  @default(false)
+  isRiskFlagged  Boolean  @default(false)
+  blacklistReason String?
+  riskReason     String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  profile             Profile?
+  services            Service[]
+  orders              Order[]
+  invoices            Invoice[]
+  tickets             Ticket[]             @relation("TicketOwner")
+  claimedTickets      Ticket[]             @relation("TicketClaimer")
+  moderationActions   ModerationAction[]   @relation("ModTarget")
+  issuedActions       ModerationAction[]   @relation("ModIssuer")
+  inviteStats         InviteStats?
+  messageStats        MessageStats?
+  voiceStats          VoiceStats?
+  affiliation         Affiliate?
+  walletLedger        WalletTransaction[]
+  rewards             Reward[]
+  giveawayEntries     GiveawayEntry[]
+  loyaltyTier         LoyaltyTier?
+  reviews             Review[]
+  staffNotes          StaffNote[]          @relation("NoteTarget")
+  writtenNotes        StaffNote[]          @relation("NoteAuthor")
+  auditLogs           AuditLog[]           @relation("AuditActor")
+  tosAcceptance       TosAcceptance[]
+  verificationRecord  VerificationRecord?
+  payoutRequests      PayoutRequest[]
+  partnerApplication  PartnerApplication?
+  resellerProfile     ResellerProfile?
+  dailyClaim          DailyClaim?
+  levelRecord         LevelRecord?
+  fraudRecords        FraudRecord[]
+
+  @@map("users")
+}
+
+model Profile {
+  id             String   @id @default(uuid())
+  userId         String   @unique
+  user           User     @relation(fields: [userId], references: [id])
+  bio            String?
+  customTitle    String?
+  backgroundUrl  String?
+  accentColor    String?
+  xp             Int      @default(0)
+  level          Int      @default(0)
+  coins          Int      @default(0)
+  walletBalance  Decimal  @default(0) @db.Decimal(10, 2)
+  loyaltyPoints  Int      @default(0)
+  totalSpend     Decimal  @default(0) @db.Decimal(10, 2)
+  totalPurchases Int      @default(0)
+  totalRenewals  Int      @default(0)
+  monthsActive   Int      @default(0)
+  isVerified     Boolean  @default(false)
+  isVerifiedBuyer Boolean @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@map("profiles")
+}
+
+// ─── Plans & Hosting ─────────────────────────────────────────────────────────
+
+model Plan {
+  id              String      @id @default(uuid())
+  name            String
+  slug            String      @unique
+  description     String?
+  category        PlanCategory
+  provider        ProviderType
+  cpuCores        Float?
+  ramMb           Int?
+  diskGb          Int?
+  bandwidthGb     Int?
+  locations       String[]
+  features        String[]
+  priceMonthly    Decimal     @db.Decimal(10, 2)
+  priceQuarterly  Decimal?    @db.Decimal(10, 2)
+  priceSemiAnnual Decimal?    @db.Decimal(10, 2)
+  priceAnnually   Decimal?    @db.Decimal(10, 2)
+  setupFee        Decimal     @default(0) @db.Decimal(10, 2)
+  currency        String      @default("USD")
+  stock           Int?
+  stockUsed       Int         @default(0)
+  isActive        Boolean     @default(true)
+  isCustom        Boolean     @default(false)
+  sortOrder       Int         @default(0)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  orders     Order[]
+  services   Service[]
+
+  @@map("plans")
+}
+
+enum PlanCategory {
+  GAME_HOSTING
+  APP_HOSTING
+  VPS
+  VM
+  CONTAINER
+  CUSTOM
+}
+
+enum ProviderType {
+  PTERODACTYL
+  PROXMOX
+  MANUAL
+  CUSTOM
+}
+
+model Order {
+  id              String      @id @default(uuid())
+  orderId         String      @unique @default(cuid())
+  userId          String
+  user            User        @relation(fields: [userId], references: [id])
+  planId          String?
+  plan            Plan?       @relation(fields: [planId], references: [id])
+  planName        String
+  category        PlanCategory
+  provider        ProviderType
+  billingCycle    BillingCycle @default(MONTHLY)
+  status          OrderStatus  @default(PENDING)
+  customSpecs     Json?
+  notes           String?
+  amount          Decimal      @db.Decimal(10, 2)
+  currency        String       @default("USD")
+  couponCode      String?
+  discountAmount  Decimal      @default(0) @db.Decimal(10, 2)
+  walletUsed      Decimal      @default(0) @db.Decimal(10, 2)
+  finalAmount     Decimal      @db.Decimal(10, 2)
+  approvedBy      String?
+  approvedAt      DateTime?
+  rejectedBy      String?
+  rejectedAt      DateTime?
+  rejectionReason String?
+  invoiceId       String?
+  invoice         Invoice?     @relation(fields: [invoiceId], references: [id])
+  serviceId       String?
+  service         Service?     @relation(fields: [serviceId], references: [id])
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@map("orders")
+}
+
+enum OrderStatus {
+  PENDING
+  PENDING_PAYMENT
+  APPROVED
+  REJECTED
+  PROVISIONING
+  ACTIVE
+  CANCELLED
+  FAILED
+}
+
+enum BillingCycle {
+  MONTHLY
+  QUARTERLY
+  SEMI_ANNUAL
+  ANNUAL
+  ONE_TIME
+}
+
+model Service {
+  id               String        @id @default(uuid())
+  serviceId        String        @unique @default(cuid())
+  userId           String
+  user             User          @relation(fields: [userId], references: [id])
+  planId           String?
+  plan             Plan?         @relation(fields: [planId], references: [id])
+  planName         String
+  category         PlanCategory
+  provider         ProviderType
+  providerServerId String?
+  providerNode     String?
+  status           ServiceStatus @default(ACTIVE)
+  billingCycle     BillingCycle  @default(MONTHLY)
+  amount           Decimal       @db.Decimal(10, 2)
+  currency         String        @default("USD")
+  autoRenew        Boolean       @default(true)
+  expiresAt        DateTime
+  suspendedAt      DateTime?
+  suspensionReason String?
+  graceExpiresAt   DateTime?
+  reminderSent     Boolean       @default(false)
+  notes            String?
+  specs            Json?
+  ipAddress        String?
+  hostname         String?
+  location         String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  orders             Order[]
+  invoices           Invoice[]
+  tickets            Ticket[]
+  lifecycleHistory   ServiceLifecycleHistory[]
+  backupRequests     ServiceBackup[]
+  transferRequests   ServiceTransferRequest[]
+  migrationRequests  MigrationRequest[]
+  addonRequests      AddonRequest[]
+
+  @@map("services")
+}
+
+enum ServiceStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  TERMINATED
+  EXPIRED
+  MAINTENANCE
+}
+
+model ServiceLifecycleHistory {
+  id          String   @id @default(uuid())
+  serviceId   String
+  service     Service  @relation(fields: [serviceId], references: [id])
+  action      String
+  performedBy String
+  reason      String?
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  @@map("service_lifecycle_history")
+}
+
+model ServiceBackup {
+  id          String        @id @default(uuid())
+  serviceId   String
+  service     Service       @relation(fields: [serviceId], references: [id])
+  requestedBy String
+  status      BackupStatus  @default(PENDING)
+  providerId  String?
+  notes       String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@map("service_backups")
+}
+
+enum BackupStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+}
+
+model ServiceTransferRequest {
+  id               String          @id @default(uuid())
+  serviceId        String
+  service          Service         @relation(fields: [serviceId], references: [id])
+  fromUserId       String
+  toUserId         String
+  status           TransferStatus  @default(PENDING)
+  notes            String?
+  approvedBy       String?
+  approvedAt       DateTime?
+  rejectedAt       DateTime?
+  rejectionReason  String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@map("service_transfer_requests")
+}
+
+enum TransferStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  COMPLETED
+  CANCELLED
+}
+
+model MigrationRequest {
+  id              String          @id @default(uuid())
+  serviceId       String?
+  service         Service?        @relation(fields: [serviceId], references: [id])
+  userId          String
+  currentHost     String
+  currentSpecs    Json?
+  gameOrAppType   String?
+  transferNotes   String?
+  preferredTime   String?
+  status          MigrationStatus @default(PENDING)
+  handledBy       String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@map("migration_requests")
+}
+
+enum MigrationStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+model AddonRequest {
+  id          String        @id @default(uuid())
+  serviceId   String
+  service     Service       @relation(fields: [serviceId], references: [id])
+  userId      String
+  type        AddonType
+  details     String?
+  status      AddonStatus   @default(PENDING)
+  reviewedBy  String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@map("addon_requests")
+}
+
+enum AddonType {
+  DOMAIN
+  IP_ADDRESS
+  BACKUP
+  DDOS_PROTECTION
+  CUSTOM
+}
+
+enum AddonStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  COMPLETED
+}
+
+// ─── Invoices & Payments ─────────────────────────────────────────────────────
+
+model Invoice {
+  id              String        @id @default(uuid())
+  invoiceNumber   String        @unique @default(cuid())
+  userId          String
+  user            User          @relation(fields: [userId], references: [id])
+  serviceId       String?
+  service         Service?      @relation(fields: [serviceId], references: [id])
+  status          InvoiceStatus @default(PENDING)
+  subtotal        Decimal       @db.Decimal(10, 2)
+  taxAmount       Decimal       @default(0) @db.Decimal(10, 2)
+  discountAmount  Decimal       @default(0) @db.Decimal(10, 2)
+  walletUsed      Decimal       @default(0) @db.Decimal(10, 2)
+  totalAmount     Decimal       @db.Decimal(10, 2)
+  currency        String        @default("USD")
+  dueDate         DateTime?
+  paidAt          DateTime?
+  notes           String?
+  internalNotes   String?
+  items           Json?
+  taxRate         Decimal?      @db.Decimal(5, 2)
+  approvedBy      String?
+  approvedAt      DateTime?
+  rejectedBy      String?
+  rejectedAt      DateTime?
+  rejectionReason String?
+  refundedAt      DateTime?
+  refundReason    String?
+  expiresAt       DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  orders          Order[]
+  paymentProofs   PaymentProof[]
+
+  @@map("invoices")
+}
+
+enum InvoiceStatus {
+  PENDING
+  PENDING_VERIFICATION
+  APPROVED
+  VERIFIED
+  REJECTED
+  FAILED
+  REFUNDED
+  DISPUTED
+  EXPIRED
+}
+
+model PaymentProof {
+  id              String      @id @default(uuid())
+  invoiceId       String
+  invoice         Invoice     @relation(fields: [invoiceId], references: [id])
+  userId          String
+  method          PaymentMethod
+  transactionId   String?
+  senderNumber    String?
+  walletAddress   String?
+  amount          Decimal     @db.Decimal(10, 2)
+  currency        String      @default("USD")
+  screenshotUrl   String?
+  notes           String?
+  status          ProofStatus @default(PENDING)
+  reviewedBy      String?
+  reviewedAt      DateTime?
+  reviewNote      String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  @@map("payment_proofs")
+}
+
+enum PaymentMethod {
+  BKASH
+  NAGAD
+  PAYPAL
+  CRYPTO
+  ROCKET
+  BANK_TRANSFER
+  MANUAL
+  WALLET
+  CUSTOM
+}
+
+enum ProofStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// ─── Coupons & Wallet ─────────────────────────────────────────────────────────
+
+model Coupon {
+  id               String       @id @default(uuid())
+  code             String       @unique
+  description      String?
+  type             CouponType
+  discountValue    Decimal      @db.Decimal(10, 2)
+  isActive         Boolean      @default(true)
+  isOneTime        Boolean      @default(false)
+  maxUses          Int?
+  usedCount        Int          @default(0)
+  minimumPurchase  Decimal?     @db.Decimal(10, 2)
+  categoryFilter   PlanCategory?
+  boosterOnly      Boolean      @default(false)
+  affiliateOnly    Boolean      @default(false)
+  giveawayOnly     Boolean      @default(false)
+  expiresAt        DateTime?
+  createdBy        String
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  usages CouponUsage[]
+
+  @@map("coupons")
+}
+
+enum CouponType {
+  PERCENTAGE
+  FIXED_AMOUNT
+}
+
+model CouponUsage {
+  id        String   @id @default(uuid())
+  couponId  String
+  coupon    Coupon   @relation(fields: [couponId], references: [id])
+  userId    String
+  invoiceId String?
+  usedAt    DateTime @default(now())
+
+  @@map("coupon_usages")
+}
+
+model WalletTransaction {
+  id          String              @id @default(uuid())
+  userId      String
+  user        User                @relation(fields: [userId], references: [id])
+  type        WalletTxType
+  amount      Decimal             @db.Decimal(10, 2)
+  balance     Decimal             @db.Decimal(10, 2)
+  description String
+  referenceId String?
+  grantedBy   String?
+  createdAt   DateTime            @default(now())
+
+  @@map("wallet_transactions")
+}
+
+enum WalletTxType {
+  CREDIT
+  DEBIT
+  REWARD
+  REFUND
+  PAYMENT
+  COMPENSATION
+  AFFILIATE
+  GIVEAWAY
+  LOYALTY
+  STAFF_GRANT
+  EXPIRY
+}
+
+// ─── Tickets ─────────────────────────────────────────────────────────────────
+
+model TicketCategory {
+  id           String   @id @default(uuid())
+  guildId      String
+  name         String
+  description  String?
+  emoji        String?
+  color        String?
+  formFields   Json?
+  isEnabled    Boolean  @default(true)
+  sortOrder    Int      @default(0)
+  priority     TicketPriority @default(NORMAL)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tickets      Ticket[]
+
+  @@map("ticket_categories")
+}
+
+model Ticket {
+  id              String         @id @default(uuid())
+  ticketNumber    Int
+  channelId       String         @unique
+  guildId         String
+  ownerId         String
+  owner           User           @relation("TicketOwner", fields: [ownerId], references: [id])
+  claimedBy       String?
+  claimer         User?          @relation("TicketClaimer", fields: [claimedBy], references: [id])
+  categoryId      String?
+  category        TicketCategory? @relation(fields: [categoryId], references: [id])
+  status          TicketStatus   @default(OPEN)
+  priority        TicketPriority @default(NORMAL)
+  subject         String?
+  serviceId       String?
+  invoiceId       String?
+  escalated       Boolean        @default(false)
+  escalationTags  String[]
+  staffNotes      String?
+  slaDeadline     DateTime?
+  firstResponseAt DateTime?
+  closedAt        DateTime?
+  closedBy        String?
+  reopenedAt      DateTime?
+  feedbackRating  Int?
+  feedbackNote    String?
+  lastMessageAt   DateTime?
+  reminderSent    Boolean        @default(false)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  service   Service? @relation(fields: [serviceId], references: [id])
+  notes     TicketNote[]
+
+  @@map("tickets")
+}
+
+enum TicketStatus {
+  OPEN
+  CLAIMED
+  PENDING_CUSTOMER
+  ESCALATED
+  CLOSED
+  ARCHIVED
+}
+
+enum TicketPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+  VIP
+}
+
+model TicketNote {
+  id        String       @id @default(uuid())
+  ticketId  String
+  ticket    Ticket       @relation(fields: [ticketId], references: [id])
+  authorId  String
+  content   String
+  isPrivate Boolean      @default(false)
+  createdAt DateTime     @default(now())
+
+  @@map("ticket_notes")
+}
+
+model CannedResponse {
+  id        String   @id @default(uuid())
+  guildId   String
+  name      String
+  content   String
+  createdBy String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([guildId, name])
+  @@map("canned_responses")
+}
+
+// ─── Moderation ──────────────────────────────────────────────────────────────
+
+model ModerationAction {
+  id            String      @id @default(uuid())
+  guildId       String
+  targetId      String
+  target        User        @relation("ModTarget", fields: [targetId], references: [id])
+  issuerId      String
+  issuer        User        @relation("ModIssuer", fields: [issuerId], references: [id])
+  type          ModActionType
+  reason        String?
+  expiresAt     DateTime?
+  active        Boolean     @default(true)
+  messageId     String?
+  channelId     String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@map("moderation_actions")
+}
+
+enum ModActionType {
+  WARN
+  MUTE
+  UNMUTE
+  TIMEOUT
+  UNTIMEOUT
+  KICK
+  BAN
+  UNBAN
+  SOFTBAN
+  BLACKLIST
+  UNBLACKLIST
+  RISK_FLAG
+  RISK_UNFLAG
+  NOTE
+}
+
+model StaffNote {
+  id          String   @id @default(uuid())
+  targetId    String
+  target      User     @relation("NoteTarget", fields: [targetId], references: [id])
+  authorId    String
+  author      User     @relation("NoteAuthor", fields: [authorId], references: [id])
+  content     String
+  isPrivate   Boolean  @default(true)
+  relatedType String?  // "service", "invoice", "ticket"
+  relatedId   String?
+  createdAt   DateTime @default(now())
+
+  @@map("staff_notes")
+}
+
+model FraudRecord {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  type      String
+  details   String
+  severity  Int      @default(1)
+  resolved  Boolean  @default(false)
+  resolvedBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("fraud_records")
+}
+
+// ─── Community & Rewards ─────────────────────────────────────────────────────
+
+model InviteStats {
+  id            String   @id @default(uuid())
+  userId        String   @unique
+  user          User     @relation(fields: [userId], references: [id])
+  guildId       String
+  totalInvites  Int      @default(0)
+  validInvites  Int      @default(0)
+  fakeInvites   Int      @default(0)
+  leftInvites   Int      @default(0)
+  streak        Int      @default(0)
+  lastInviteAt  DateTime?
+  updatedAt     DateTime @updatedAt
+
+  @@map("invite_stats")
+}
+
+model InviteRecord {
+  id          String   @id @default(uuid())
+  guildId     String
+  inviterId   String
+  inviteeId   String
+  inviteCode  String
+  joinedAt    DateTime @default(now())
+  leftAt      DateTime?
+  isValid     Boolean  @default(false)
+  isFake      Boolean  @default(false)
+  accountAge  Int?     // days
+
+  @@map("invite_records")
+}
+
+model MessageStats {
+  id             String   @id @default(uuid())
+  userId         String   @unique
+  user           User     @relation(fields: [userId], references: [id])
+  guildId        String
+  totalMessages  Int      @default(0)
+  validMessages  Int      @default(0)
+  streak         Int      @default(0)
+  lastMessageAt  DateTime?
+  updatedAt      DateTime @updatedAt
+
+  @@map("message_stats")
+}
+
+model VoiceStats {
+  id              String   @id @default(uuid())
+  userId          String   @unique
+  user            User     @relation(fields: [userId], references: [id])
+  guildId         String
+  totalSeconds    Int      @default(0)
+  validSeconds    Int      @default(0)
+  streak          Int      @default(0)
+  lastJoinAt      DateTime?
+  lastLeaveAt     DateTime?
+  updatedAt       DateTime @updatedAt
+
+  @@map("voice_stats")
+}
+
+model LevelRecord {
+  id          String   @id @default(uuid())
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id])
+  guildId     String
+  xp          Int      @default(0)
+  level       Int      @default(0)
+  lastXpAt    DateTime?
+  updatedAt   DateTime @updatedAt
+
+  @@map("level_records")
+}
+
+model DailyClaim {
+  id          String    @id @default(uuid())
+  userId      String    @unique
+  user        User      @relation(fields: [userId], references: [id])
+  guildId     String
+  streak      Int       @default(0)
+  lastClaimAt DateTime?
+  totalClaims Int       @default(0)
+  updatedAt   DateTime  @updatedAt
+
+  @@map("daily_claims")
+}
+
+model Reward {
+  id          String       @id @default(uuid())
+  userId      String
+  user        User         @relation(fields: [userId], references: [id])
+  guildId     String
+  type        RewardType
+  status      RewardStatus @default(PENDING)
+  amount      Decimal?     @db.Decimal(10, 2)
+  couponCode  String?
+  roleId      String?
+  description String?
+  expiresAt   DateTime?
+  claimedAt   DateTime?
+  reviewedBy  String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@map("rewards")
+}
+
+enum RewardType {
+  INVITE
+  MESSAGE
+  VOICE
+  BOOST
+  AFFILIATE
+  REVIEW
+  EVENT
+  GIVEAWAY
+  MILESTONE
+  LOYALTY
+  DAILY
+  STREAK
+  CUSTOM
+}
+
+enum RewardStatus {
+  PENDING
+  APPROVED
+  DENIED
+  CLAIMED
+  EXPIRED
+}
+
+// ─── Affiliate ───────────────────────────────────────────────────────────────
+
+model Affiliate {
+  id              String         @id @default(uuid())
+  userId          String         @unique
+  user            User           @relation(fields: [userId], references: [id])
+  guildId         String
+  code            String         @unique
+  totalReferrals  Int            @default(0)
+  validReferrals  Int            @default(0)
+  totalEarnings   Decimal        @default(0) @db.Decimal(10, 2)
+  pendingEarnings Decimal        @default(0) @db.Decimal(10, 2)
+  paidEarnings    Decimal        @default(0) @db.Decimal(10, 2)
+  isActive        Boolean        @default(true)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  history         AffiliateHistory[]
+  payoutRequests  PayoutRequest[]
+
+  @@map("affiliates")
+}
+
+model AffiliateHistory {
+  id           String    @id @default(uuid())
+  affiliateId  String
+  affiliate    Affiliate @relation(fields: [affiliateId], references: [id])
+  refereeId    String
+  invoiceId    String?
+  commission   Decimal   @db.Decimal(10, 2)
+  type         String    @default("PURCHASE")
+  status       String    @default("PENDING")
+  createdAt    DateTime  @default(now())
+
+  @@map("affiliate_history")
+}
+
+model PayoutRequest {
+  id           String        @id @default(uuid())
+  userId       String
+  user         User          @relation(fields: [userId], references: [id])
+  affiliateId  String
+  affiliate    Affiliate     @relation(fields: [affiliateId], references: [id])
+  amount       Decimal       @db.Decimal(10, 2)
+  method       PaymentMethod
+  details      Json?
+  status       PayoutStatus  @default(PENDING)
+  reviewedBy   String?
+  reviewedAt   DateTime?
+  note         String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@map("payout_requests")
+}
+
+enum PayoutStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  INVALID
+  PAID_OUT
+}
+
+// ─── Giveaways ───────────────────────────────────────────────────────────────
+
+model Giveaway {
+  id            String         @id @default(uuid())
+  guildId       String
+  channelId     String
+  messageId     String?
+  title         String
+  description   String?
+  prize         String
+  prizeType     GiveawayPrize  @default(CUSTOM)
+  couponValue   Decimal?       @db.Decimal(10, 2)
+  walletCredit  Decimal?       @db.Decimal(10, 2)
+  roleId        String?
+  winnerCount   Int            @default(1)
+  status        GiveawayStatus @default(ACTIVE)
+  requirements  Json?
+  endsAt        DateTime
+  endedAt       DateTime?
+  createdBy     String
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  entries       GiveawayEntry[]
+  winners       GiveawayWinner[]
+
+  @@map("giveaways")
+}
+
+enum GiveawayPrize {
+  COUPON
+  WALLET_CREDIT
+  ROLE
+  HOSTING_DISCOUNT
+  CUSTOM
+}
+
+enum GiveawayStatus {
+  ACTIVE
+  PAUSED
+  ENDED
+  CANCELLED
+}
+
+model GiveawayEntry {
+  id          String   @id @default(uuid())
+  giveawayId  String
+  giveaway    Giveaway @relation(fields: [giveawayId], references: [id])
+  userId      String
+  user        User     @relation(fields: [userId], references: [id])
+  enteredAt   DateTime @default(now())
+
+  @@unique([giveawayId, userId])
+  @@map("giveaway_entries")
+}
+
+model GiveawayWinner {
+  id          String   @id @default(uuid())
+  giveawayId  String
+  giveaway    Giveaway @relation(fields: [giveawayId], references: [id])
+  userId      String
+  prizeNote   String?
+  claimed     Boolean  @default(false)
+  claimedAt   DateTime?
+  wonAt       DateTime @default(now())
+
+  @@map("giveaway_winners")
+}
+
+// ─── Loyalty & Tiers ─────────────────────────────────────────────────────────
+
+model LoyaltyTier {
+  id               String   @id @default(uuid())
+  userId           String   @unique
+  user             User     @relation(fields: [userId], references: [id])
+  guildId          String
+  tier             TierLevel @default(BRONZE)
+  loyaltyPoints    Int      @default(0)
+  totalSpend       Decimal  @default(0) @db.Decimal(10, 2)
+  totalPurchases   Int      @default(0)
+  totalRenewals    Int      @default(0)
+  monthsActive     Int      @default(0)
+  lastEvaluatedAt  DateTime?
+  updatedAt        DateTime @updatedAt
+
+  @@map("loyalty_tiers")
+}
+
+enum TierLevel {
+  BRONZE
+  SILVER
+  GOLD
+  PLATINUM
+  VIP
+}
+
+// ─── Reviews & Vouches ───────────────────────────────────────────────────────
+
+model Review {
+  id          String        @id @default(uuid())
+  userId      String
+  user        User          @relation(fields: [userId], references: [id])
+  guildId     String
+  serviceId   String?
+  rating      Int
+  content     String
+  type        ReviewType    @default(REVIEW)
+  status      ReviewStatus  @default(PENDING)
+  isVerified  Boolean       @default(false)
+  reviewedBy  String?
+  reviewedAt  DateTime?
+  messageId   String?
+  channelId   String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@map("reviews")
+}
+
+enum ReviewType {
+  REVIEW
+  VOUCH
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// ─── Partners & Resellers ────────────────────────────────────────────────────
+
+model PartnerApplication {
+  id          String              @id @default(uuid())
+  userId      String              @unique
+  user        User                @relation(fields: [userId], references: [id])
+  guildId     String
+  type        PartnerType         @default(PARTNER)
+  serverName  String?
+  serverUrl   String?
+  memberCount Int?
+  reason      String?
+  notes       String?
+  status      ApplicationStatus   @default(PENDING)
+  reviewedBy  String?
+  reviewedAt  DateTime?
+  tier        String?
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@map("partner_applications")
+}
+
+enum PartnerType {
+  PARTNER
+  RESELLER
+}
+
+enum ApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+model ResellerProfile {
+  id              String   @id @default(uuid())
+  userId          String   @unique
+  user            User     @relation(fields: [userId], references: [id])
+  guildId         String
+  tier            String   @default("standard")
+  discountPct     Decimal  @default(0) @db.Decimal(5, 2)
+  commissionPct   Decimal  @default(0) @db.Decimal(5, 2)
+  stockAllocation Json?
+  totalSales      Decimal  @default(0) @db.Decimal(10, 2)
+  totalOrders     Int      @default(0)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("reseller_profiles")
+}
+
+// ─── Quotes & Events ─────────────────────────────────────────────────────────
+
+model Quote {
+  id          String      @id @default(uuid())
+  quoteId     String      @unique @default(cuid())
+  userId      String
+  guildId     String
+  status      QuoteStatus @default(PENDING)
+  cpu         String?
+  ram         String?
+  disk        String?
+  location    String?
+  panelType   String?
+  bandwidth   String?
+  backups     Boolean?
+  ddosProtect Boolean?
+  extraIps    Int?
+  notes       String?
+  estimatedPrice Decimal? @db.Decimal(10, 2)
+  reviewedBy  String?
+  reviewedAt  DateTime?
+  expiresAt   DateTime?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@map("quotes")
+}
+
+enum QuoteStatus {
+  PENDING
+  REVIEWED
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+model Event {
+  id          String      @id @default(uuid())
+  guildId     String
+  name        String
+  description String?
+  type        EventType   @default(COMMUNITY)
+  status      EventStatus @default(UPCOMING)
+  channelId   String?
+  messageId   String?
+  startsAt    DateTime
+  endsAt      DateTime?
+  rewards     Json?
+  requirements Json?
+  createdBy   String
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@map("events")
+}
+
+enum EventType {
+  COMMUNITY
+  SEASONAL
+  PROMO
+  HOLIDAY
+  SALE
+  FLASH_SALE
+}
+
+enum EventStatus {
+  UPCOMING
+  ACTIVE
+  ENDED
+  CANCELLED
+}
+
+// ─── Announcements & Templates ───────────────────────────────────────────────
+
+model MessageTemplate {
+  id          String   @id @default(uuid())
+  guildId     String
+  name        String
+  type        String
+  content     String?
+  embedData   Json?
+  isActive    Boolean  @default(true)
+  createdBy   String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([guildId, name])
+  @@map("message_templates")
+}
+
+model BroadcastHistory {
+  id          String   @id @default(uuid())
+  guildId     String
+  type        String
+  targetType  String?
+  sentBy      String
+  messageData Json?
+  sentCount   Int      @default(0)
+  failedCount Int      @default(0)
+  skippedCount Int     @default(0)
+  createdAt   DateTime @default(now())
+
+  @@map("broadcast_history")
+}
+
+// ─── Status & Incidents ──────────────────────────────────────────────────────
+
+model Changelog {
+  id          String   @id @default(uuid())
+  guildId     String
+  version     String?
+  title       String
+  content     String
+  type        String   @default("update")
+  postedBy    String
+  messageId   String?
+  channelId   String?
+  createdAt   DateTime @default(now())
+
+  @@map("changelogs")
+}
+
+model StatusIncident {
+  id          String          @id @default(uuid())
+  guildId     String
+  title       String
+  description String?
+  type        IncidentType    @default(INCIDENT)
+  status      IncidentStatus  @default(INVESTIGATING)
+  affectedSystems String[]
+  reportedBy  String
+  resolvedAt  DateTime?
+  resolvedBy  String?
+  messageId   String?
+  channelId   String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@map("status_incidents")
+}
+
+enum IncidentType {
+  INCIDENT
+  MAINTENANCE
+  OUTAGE
+  DEGRADED
+}
+
+enum IncidentStatus {
+  INVESTIGATING
+  IDENTIFIED
+  MONITORING
+  RESOLVED
+}
+
+// ─── Verification ────────────────────────────────────────────────────────────
+
+model VerificationConfig {
+  id                 String        @id @default(uuid())
+  guildId            String        @unique
+  guildSettings      GuildSettings @relation(fields: [guildId], references: [guildId])
+  enabled            Boolean       @default(true)
+  verifiedRoleId     String?
+  unverifiedRoleId   String?
+  memberRoleId       String?
+  requireAccountAge  Boolean       @default(false)
+  minAccountAgeDays  Int           @default(7)
+  allowAutoVerify    Boolean       @default(false)
+  timeoutKick        Boolean       @default(false)
+  timeoutKickHours   Int           @default(24)
+  channelId          String?
+  updatedAt          DateTime      @updatedAt
+
+  @@map("verification_configs")
+}
+
+model VerificationRecord {
+  id           String    @id @default(uuid())
+  userId       String    @unique
+  user         User      @relation(fields: [userId], references: [id])
+  guildId      String
+  verified     Boolean   @default(false)
+  verifiedAt   DateTime?
+  verifiedBy   String?
+  method       String    @default("button")
+  tosAccepted  Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@map("verification_records")
+}
+
+model TosAcceptance {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  guildId    String
+  version    String   @default("1.0")
+  acceptedAt DateTime @default(now())
+
+  @@map("tos_acceptance_records")
+}
+
+// ─── Automod ─────────────────────────────────────────────────────────────────
+
+model AutomodConfig {
+  id                  String        @id @default(uuid())
+  guildId             String        @unique
+  guildSettings       GuildSettings @relation(fields: [guildId], references: [guildId])
+  enabled             Boolean       @default(true)
+  antiSpam            Boolean       @default(true)
+  antiDuplicate       Boolean       @default(true)
+  antiFlood           Boolean       @default(true)
+  antiMassMention     Boolean       @default(true)
+  antiLink            Boolean       @default(false)
+  antiInviteLink      Boolean       @default(true)
+  antiBadWords        Boolean       @default(true)
+  antiZalgo           Boolean       @default(false)
+  antiCapsAbuse       Boolean       @default(true)
+  antiEmojiSpam       Boolean       @default(true)
+  antiAttachmentAbuse Boolean       @default(false)
+  antiNicknameAbuse   Boolean       @default(false)
+  antiPhishing        Boolean       @default(true)
+  badWords            String[]
+  whitelistChannels   String[]
+  whitelistRoles      String[]
+  spamThreshold       Int           @default(5)
+  spamWindow          Int           @default(5)
+  floodThreshold      Int           @default(10)
+  capsThreshold       Int           @default(70)
+  emojiThreshold      Int           @default(10)
+  mentionThreshold    Int           @default(5)
+  warnBeforeMute      Boolean       @default(true)
+  muteMinutes         Int           @default(10)
+  updatedAt           DateTime      @updatedAt
+
+  @@map("automod_configs")
+}
+
+model AutomodAction {
+  id        String   @id @default(uuid())
+  guildId   String
+  userId    String
+  type      String
+  action    String
+  messageId String?
+  channelId String?
+  content   String?
+  createdAt DateTime @default(now())
+
+  @@map("automod_actions")
+}
+
+// ─── Anti-Nuke ───────────────────────────────────────────────────────────────
+
+model AntiNukeConfig {
+  id                       String        @id @default(uuid())
+  guildId                  String        @unique
+  guildSettings            GuildSettings @relation(fields: [guildId], references: [guildId])
+  enabled                  Boolean       @default(true)
+  channelDeleteThreshold   Int           @default(3)
+  channelCreateThreshold   Int           @default(5)
+  roleDeleteThreshold      Int           @default(3)
+  roleCreateThreshold      Int           @default(5)
+  permOverwriteThreshold   Int           @default(10)
+  kickBanThreshold         Int           @default(5)
+  webhookCreateThreshold   Int           @default(3)
+  timeWindowSeconds        Int           @default(10)
+  exemptRoles              String[]
+  exemptUsers              String[]
+  autoRemovePermissions    Boolean       @default(true)
+  autoQuarantine           Boolean       @default(false)
+  triggerEmergencyMode     Boolean       @default(false)
+  alertChannelId           String?
+  updatedAt                DateTime      @updatedAt
+
+  @@map("anti_nuke_configs")
+}
+
+model AntiNukeIncident {
+  id          String   @id @default(uuid())
+  guildId     String
+  offenderId  String
+  actionType  String
+  actionCount Int
+  window      Int
+  details     Json?
+  resolved    Boolean  @default(false)
+  resolvedBy  String?
+  resolvedAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  @@map("anti_nuke_incidents")
+}
+
+// ─── Roles & Autorole ────────────────────────────────────────────────────────
+
+model AutoRoleConfig {
+  id              String        @id @default(uuid())
+  guildId         String        @unique
+  guildSettings   GuildSettings @relation(fields: [guildId], references: [guildId])
+  humanRoleId     String?
+  botRoleId       String?
+  verifiedRoleId  String?
+  memberRoleId    String?
+  customerRoleId  String?
+  updatedAt       DateTime      @updatedAt
+
+  @@map("autorole_configs")
+}
+
+model RoleTemplate {
+  id          String   @id @default(uuid())
+  guildId     String
+  name        String
+  roleId      String?
+  color       String?
+  permissions Json?
+  position    Int?
+  preset      String   @default("Hyper")
+  type        String   @default("standard")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("role_templates")
+}
+
+// ─── Server Setup ─────────────────────────────────────────────────────────────
+
+model ServerSetupHistory {
+  id          String   @id @default(uuid())
+  guildId     String
+  preset      String
+  performedBy String
+  results     Json?
+  createdAt   DateTime @default(now())
+
+  @@map("server_setup_history")
+}
+
+model ServerLayoutPreset {
+  id          String   @id @default(uuid())
+  guildId     String
+  name        String
+  preset      String
+  layout      Json
+  isActive    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("server_layout_presets")
+}
+
+// ─── Raid ────────────────────────────────────────────────────────────────────
+
+model RaidConfig {
+  id              String        @id @default(uuid())
+  guildId         String        @unique
+  guildSettings   GuildSettings @relation(fields: [guildId], references: [guildId])
+  enabled         Boolean       @default(true)
+  joinThreshold   Int           @default(10)
+  joinWindowSecs  Int           @default(10)
+  action          String        @default("lockdown")
+  lockdownRoleId  String?
+  alertChannelId  String?
+  active          Boolean       @default(false)
+  triggeredAt     DateTime?
+  updatedAt       DateTime      @updatedAt
+
+  @@map("raid_configs")
+}
+
+// ─── Audit Log ───────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  guildId     String
+  actorId     String?
+  actor       User?    @relation("AuditActor", fields: [actorId], references: [id])
+  action      String
+  targetType  String?
+  targetId    String?
+  details     Json?
+  channelId   String?
+  createdAt   DateTime @default(now())
+
+  @@index([guildId, createdAt])
+  @@index([actorId])
+  @@map("audit_logs")
+}
+
+// ─── Reminders ───────────────────────────────────────────────────────────────
+
+model Reminder {
+  id          String         @id @default(uuid())
+  guildId     String
+  type        ReminderType
+  targetId    String
+  targetType  String
+  channelId   String?
+  userId      String?
+  message     String?
+  scheduledAt DateTime
+  sentAt      DateTime?
+  status      ReminderStatus @default(PENDING)
+  metadata    Json?
+  createdAt   DateTime       @default(now())
+
+  @@map("reminders")
+}
+
+enum ReminderType {
+  SERVICE_EXPIRY
+  INVOICE_UNPAID
+  BOOST_EXPIRY
+  REWARD_UNCLAIMED
+  TICKET_INACTIVE
+  GIVEAWAY_ENDING
+  EVENT_REMINDER
+  CUSTOM
+}
+
+enum ReminderStatus {
+  PENDING
+  SENT
+  CANCELLED
+  FAILED
+}
+
+// ─── Command Aliases ─────────────────────────────────────────────────────────
+
+model CommandAlias {
+  id          String   @id @default(uuid())
+  guildId     String
+  alias       String
+  command     String
+  isEnabled   Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  @@unique([guildId, alias])
+  @@map("command_aliases")
+}
+
+// ─── Staff Metrics ────────────────────────────────────────────────────────────
+
+model StaffMetrics {
+  id                  String   @id @default(uuid())
+  userId              String
+  guildId             String
+  period              String   // "2024-03" monthly
+  ticketsHandled      Int      @default(0)
+  avgResponseTimeSecs Int      @default(0)
+  paymentsVerified    Int      @default(0)
+  ordersApproved      Int      @default(0)
+  modActionsCount     Int      @default(0)
+  giveawaysManaged    Int      @default(0)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@unique([userId, guildId, period])
+  @@map("staff_metrics")
+}
